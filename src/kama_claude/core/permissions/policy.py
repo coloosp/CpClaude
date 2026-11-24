@@ -14,12 +14,12 @@ class PermissionDecision(StrEnum):
 
 # 检测 bash 命令是否操作 cwd 之外路径的正则规则列表（强制触发 ASK，不可被 allow_patterns 绕过）
 OUTSIDE_CWD_HEURISTICS: list[str] = [
-    r"(^|\s)/[^\s]",              # absolute path
-    r"(^|\s)~",                   # tilde home
-    r"(^|\s)\.\.(/|$|\s)",        # parent traversal
-    r"\$\{?HOME\b",               # $HOME variable
-    r"\$\{?PWD\b",                # $PWD variable
-    r"(^|\s|;|&&|\|\|)cd(\s|$)",  # explicit cd
+    r"(^|\s)/[^\s]",              # absolute path，检测到绝对路径形式
+    r"(^|\s)~",                   # tilde home，检测家目录形式
+    r"(^|\s)\.\.(/|$|\s)",        # parent traversal，检测到上级目录形式
+    r"\$\{?HOME\b",               # $HOME variable，检测到HOME变量形式
+    r"\$\{?PWD\b",                # $PWD variable，检测到PWD变量形式
+    r"(^|\s|;|&&|\|\|)cd(\s|$)",  # explicit cd，检测到cd命令形式
 ]
 
 _OUTSIDE_CWD_RE: list[re.Pattern[str]] = [re.compile(p) for p in OUTSIDE_CWD_HEURISTICS]
@@ -33,10 +33,11 @@ def matches_outside_cwd(command: str) -> bool:
 @dataclass
 class ToolPolicy:
     default: PermissionDecision
+    # 创建ToolPolicy时，允许传入允许模式与拒绝模式，如果没有传入则为空列表
     allow_patterns: list[str] = field(default_factory=list)
     deny_patterns: list[str] = field(default_factory=list)
 
-
+# 默认策略
 DEFAULT_POLICIES: dict[str, ToolPolicy] = {
     "bash":       ToolPolicy(default=PermissionDecision.ASK),
     "write_file": ToolPolicy(default=PermissionDecision.ASK),
@@ -77,29 +78,36 @@ def evaluate(
     params: dict[str, Any],
     policy: ToolPolicy | None = None,
 ) -> PermissionDecision:
+    #如果调用者传入了polic，就直接使用，否则根据工具名查询默认策略
     if policy is None:
         policy = DEFAULT_POLICIES.get(tool_name)
-
+    #如果默认工具也不存在这份规则，就返回PermissionDecision.ASK，必须询问
     if policy is None:
         return _UNKNOWN_TOOL_DEFAULT
-
+    # 只有bash工具才提取command，参与后面的三层命令匹配
     command = str(params.get("command", "")) if tool_name == "bash" else ""
 
+    # 命中任何拒绝模式，立即返回DENY
     # Tier 1: deny_patterns (bash only)
     if command:
+        # 拿出拒绝模式中每条元素，对command的每段命令进行匹配，如果匹配成功就会直接拒绝
         for pat in policy.deny_patterns:
             if re.search(pat, command):
                 return PermissionDecision.DENY
 
+    # 命令命中"可能涉及工作目录之外操作"的特征时，要求用户审批
     # Tier 2: OUTSIDE_CWD_HEURISTICS — forced ASK, not bypassable
     if command and matches_outside_cwd(command):
         return PermissionDecision.ASK
 
+    #命中允许名单，就直接返回ALLOW，和第一层一样
     # Tier 3: allow_patterns (bash only)
     if command:
         for pat in policy.allow_patterns:
             if re.search(pat, command):
                 return PermissionDecision.ALLOW
 
+
+    # 前面三层都没有得出决定，使用这份策略预先设定的结果
     # Tier 4: tool default
     return policy.default

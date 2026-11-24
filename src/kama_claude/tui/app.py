@@ -140,7 +140,7 @@ class ToolCallBlock(Widget):
 
 class PermissionSelect(Static):
     """内联权限选择控件：挂载在日志流中，键盘焦点无需 ModalScreen。"""
-
+    # 允许控件获得键盘焦点
     can_focus = True
 
     DEFAULT_CSS = """
@@ -150,13 +150,14 @@ class PermissionSelect(Static):
         margin-bottom: 1;
     }
     """
-
+    # 选项与其快捷键的提示
     _CHOICES: tuple[tuple[str, str, str], ...] = (
         ("allow_once",   "Allow once",   "y / 1"),
         ("always_allow", "Always allow", "a / 2"),
         ("deny_once",    "Deny",         "n / 3"),
         ("always_deny",  "Always deny",  "d / 4"),
     )
+    # 对应按键与实际执行对应
     _KEY_MAP: dict[str, str] = {
         "y": "allow_once",  "1": "allow_once",
         "a": "always_allow","2": "always_allow",
@@ -177,8 +178,10 @@ class PermissionSelect(Static):
     def __init__(self, tool_use_id: str) -> None:
         super().__init__("")
         self._tool_use_id = tool_use_id
+        # 创建控件时，默认选中第一项
         self._cursor = 0
 
+    # 在挂载时，显示选项并且获取焦点
     def on_mount(self) -> None:
         self.update(self._render_ui())
         self.focus()
@@ -217,7 +220,7 @@ class PermissionSelect(Static):
         lines.append("[dim]  ↑↓ navigate   enter confirm[/dim]")
         return "\n".join(lines)
 
-    # 方向键导航；快捷键直接选择；enter 确认光标位置
+    # 方向键导航；快捷键直接选择；enter 确认光标位置，选择后执行_pick
     def on_key(self, event: events.Key) -> None:
         log.debug("PermissionSelect.on_key  key=%r  char=%r", event.key, event.character)
         key = event.key
@@ -241,12 +244,13 @@ class PermissionSelect(Static):
     # 发布决策消息，由宿主 App 负责 IPC 回复和控件清理
     def _pick(self, decision: str) -> None:
         log.debug("PermissionSelect._pick  decision=%s", decision)
+        # 封装好对应工具与决策，提交决策消息，将其放入消息队列
         self.post_message(self.Decided(self, self._tool_use_id, decision))
 
-
+# 审批卡片，继承Static获得文字显示能力
 class PermissionBlock(Static):
     """日志里的权限审批摘要"""
-
+    # 将程序使用的决定字符串转换为界面文字
     _LABEL_MAP: dict[str, str] = {
         "allow_once":   "allowed (once)",
         "always_allow": "always allowed",
@@ -256,7 +260,7 @@ class PermissionBlock(Static):
     }
     LABEL_MAP = _LABEL_MAP
 
-    # 子类提交消息：用户作出权限决策时发布
+    # 子类提交消息：用户作出权限决策时发布，定义卡片完成时发送的界面消息
     class Resolved(Message):
         def __init__(self, block: PermissionBlock, decision: str) -> None:
             self.block = block
@@ -271,19 +275,24 @@ class PermissionBlock(Static):
         self._resolved = False
         super().__init__(self._pending_text(), classes="log-line")
 
+    #追加可能出现的参数摘要
     def _pending_text(self) -> str:
         preview = f"  [dim]{self._param_preview}[/dim]" if self._param_preview else ""
         return f"[bold red]? permission[/bold red]  [bold]{self._tool_name}[/bold]{preview}"
 
     # 将块收缩为单行摘要并发布 Resolved 消息
+    # 当审批消息被处理完时执行
     def _resolve(self, decision: str) -> None:
         if self._resolved:
             return
         self._resolved = True
+        # 允许时打勾否则为叉
         allowed = decision in ("allow_once", "always_allow")
         icon = "[bold green]✓[/bold green]" if allowed else "[bold red]✗[/bold red]"
+        # 根据decision决定输出的文字
         label = self._LABEL_MAP.get(decision, decision)
         preview = f"  [dim]{self._param_preview}[/dim]" if self._param_preview else ""
+        # 更新当前卡片文字
         self.update(
             f"{icon} permission  [bold]{self._tool_name}[/bold]{preview}  [dim]{label}[/dim]"
         )
@@ -468,18 +477,22 @@ class KamaTuiApp(App[None]):
         decision = msg.decision
         log.info("permission decided tool_use_id=%s decision=%s", tool_use_id, decision)
         try:
+            # 移除PermissionSelect 控件
             msg.widget.remove()
+            # 获取到摘要卡片，更新内容，调用resolve这个函数
             perm_block = self._pending_permission_blocks.pop(tool_use_id, None)
             if perm_block is not None:
                 perm_block._resolve(decision)
             if self._client is not None:
                 try:
+                    # 向服务端发送审批决定
                     await self._client.send_command(
                         "permission.respond",
                         {"tool_use_id": tool_use_id, "decision": decision},
                     )
                 except (IpcError, RuntimeError, OSError):
                     pass
+            # 如果没有别的审批请求，就恢复聊天输入框，换句话说可以在同一轮对话中连续调用多个工具
             if not self._pending_permission_blocks:
                 p = self._prompt()
                 if p is not None:
@@ -713,9 +726,11 @@ class KamaTuiApp(App[None]):
             ))
 
         elif t == "permission.requested":
+            # 提取审批信息与参数
             tool_use_id = str(event.get("tool_use_id", ""))
             tool_name = str(event.get("tool_name", ""))
             param_preview = str(event.get("param_preview", ""))
+            #记录当前键盘焦点
             try:
                 _focused_repr = repr(self.focused)
             except Exception:
@@ -724,13 +739,17 @@ class KamaTuiApp(App[None]):
                 "permission.requested tool=%s id=%s  app.focused=%s",
                 tool_name, tool_use_id, _focused_repr,
             )
+            # 创建审批摘要
             perm_block = PermissionBlock(tool_use_id, tool_name, param_preview)
             self._pending_permission_blocks[tool_use_id] = perm_block
             prompt = self._prompt()
+            # 暂时禁用聊天输入框，只能先处理当前审批
             if prompt is not None:
                 prompt.disabled = True
                 prompt.border_title = "permission required"
+            # 把审批摘要显示到日志区域
             self._append(perm_block)
+            #创建审批选项控件
             select = PermissionSelect(tool_use_id)
             self._mount_permission_select(select)
             log.debug("PermissionSelect mounted before #prompt  pending=%d", len(self._pending_permission_blocks))

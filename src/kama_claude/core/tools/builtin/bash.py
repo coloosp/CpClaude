@@ -11,8 +11,10 @@ _DEFAULT_TIMEOUT = 60
 
 
 class BashParams(BaseModel):
+    # 规定模型如何处理输入数据，这里选择忽略额外字段，输入包含模型未声明的字段时，不报错而直接忽略
     model_config = ConfigDict(extra="ignore")
     command: str
+    # 限定范围，如果没填就是默认值，否则需要满足范围限制
     timeout: int = Field(default=_DEFAULT_TIMEOUT, ge=1, le=120)
 
 
