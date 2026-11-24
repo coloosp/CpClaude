@@ -129,7 +129,9 @@ class CoreApp:
         if self._permission_manager is None:
             logger.error("permission.respond: PermissionManager not initialized")
             return PermissionRespondResult()
+        # 如果权限管理器存在就执行respond，填入future
         self._permission_manager.respond(cmd.tool_use_id, cmd.decision)
+        # 无论是否有权限管理器，我们都应该回复消息让客户端的send_command收到消息
         return PermissionRespondResult()
 
     # 关闭 session 并返回 closed 状态
