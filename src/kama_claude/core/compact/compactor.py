@@ -76,15 +76,19 @@ class Compactor:
         provider: LLMProvider,
         focus: str = "",
     ) -> CompactionResult | None:
+        # 调用真正生成摘要的函数
         result = await self.compact_messages(context.messages, provider, focus=focus)
         if result is None:
             return None
-
+        
+        # 用摘要替换当前历史消息
         context.messages = [
             {"role": "user", "content": result.summary_text},
             {"role": "assistant", "content": "Understood, I'll continue from this summary."},
         ]
+        # 将摘要保存到文件中，注意这里并不是改写thread.jsonl
         self._write_summary(result.summary_text)
+        # 发布广播压缩完成事件
         await self._bus.publish(
             ContextCompactedEvent(
                 session_id=self._session_id,
@@ -101,6 +105,7 @@ class Compactor:
         )
         return result
 
+
     # 纯函数式压缩：接收消息列表，返回 CompactionResult；失败时返回 None
     async def compact_messages(
         self,
@@ -110,21 +115,26 @@ class Compactor:
     ) -> CompactionResult | None:
         from kama_claude.core.events.bus import EventBus as _Bus
 
+        # 将取出消息的content转换成字符串，字符数/4
         original_estimate = sum(
             len(str(m.get("content", ""))) for m in messages
         ) // 4  # 粗略 token 估算（字符数 / 4）
 
+        # 将历史消息整理为文本
         history_text = _messages_to_text(messages)
         prompt = _COMPACT_PROMPT
+        # 上面的压缩之类与可能存在的额外关注点
         if focus.strip():
             prompt += f"\n\nIMPORTANT: Pay special attention to: {focus.strip()}"
 
+        # 组装一条新的请求消息
         compress_request: list[dict[str, object]] = [
             {"role": "user", "content": f"{prompt}\n\n---\n\n{history_text}"}
         ]
 
         try:
             silent_bus = _Bus()
+            # 调用LLM生成摘要
             response = await provider.chat(
                 messages=compress_request,
                 tool_schemas=[],
@@ -137,6 +147,7 @@ class Compactor:
             logger.exception("compactor: LLM call failed, skipping compaction")
             return None
 
+        #获取摘要文本，并统计摘要大小
         summary_text = response.text.strip()
         if not summary_text:
             logger.warning("compactor: LLM returned empty summary, skipping compaction")
@@ -144,6 +155,7 @@ class Compactor:
 
         summary_tokens = response.usage.output_tokens if response.usage else len(summary_text) // 4
 
+        # 返回结果有摘要文本与原始长度和摘要长度
         return CompactionResult(
             summary_text=summary_text,
             original_token_estimate=original_estimate,
@@ -164,6 +176,7 @@ class Compactor:
 def _messages_to_text(messages: list[dict[str, Any]]) -> str:
     parts: list[str] = []
     for msg in messages:
+        # 提取角色与内容，角色会大写
         role = msg.get("role", "unknown").upper()
         content = msg.get("content", "")
         if isinstance(content, str):

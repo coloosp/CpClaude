@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 
 # 返回指定模型的最大 context window token 数
 def _context_window(model: str) -> int:
+    # Python允许在数字字面量中使用下划线分割数字，用于提高可读性
     return _MODEL_CONTEXT_WINDOWS.get(model, 200_000)
 
 
@@ -123,9 +124,13 @@ class AnthropicProvider:
         assert final_message is not None
 
         usage = final_message.usage
+        # 本次请求中命中缓存的输入token数
         cache_read: int = getattr(usage, "cache_read_input_tokens", 0) or 0
+        # 本次请求中命中缓存的输入token数
         cache_create: int = getattr(usage, "cache_creation_input_tokens", 0) or 0
+        # 上下文占比，计算应当是每次请求携带的上下文
         context_pct = usage.input_tokens / _context_window(self._model)
+
 
         await bus.publish(
             LlmUsageEvent(

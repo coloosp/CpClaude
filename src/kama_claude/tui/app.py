@@ -434,7 +434,9 @@ class KamaTuiApp(App[None]):
         # 检测 /compact 指令
         if content == "/compact":
             event.text_area.text = ""
+            # 存在客户端连接对象，且已有当前会话ID，当前智能体不在执行任务
             if self._client is not None and self._session_id is not None and not self._busy:
+                # 当然我们现在都是在执行任务而不是await了
                 self.run_worker(self._do_compact(), name="compact", exclusive=False)
             return
         if self._client is None or self._session_id is None or self._busy:
@@ -454,12 +456,15 @@ class KamaTuiApp(App[None]):
     async def _do_compact(self) -> None:
         if self._client is None or self._session_id is None:
             return
+        # 显示正在压缩
         self._append(Static("[dim]⚡ compacting context...[/dim]", classes="log-line"))
         try:
+            # 发送新命令-session.compact
             result = await self._client.send_command(
                 "session.compact",
                 {"session_id": self._session_id, "focus": ""},
             )
+            # 获取结果并打印
             summary_tokens = result.get("summary_tokens", 0)
             saved_tokens = result.get("saved_tokens", 0)
             self._last_context_pct = 0.0
@@ -759,9 +764,12 @@ class KamaTuiApp(App[None]):
             ))
 
         elif t == "context.compacted":
+            # 压缩前token数与摘要的token数
             orig = event.get("original_tokens", 0)
             summary = event.get("summary_tokens", 0)
+            # 重置上下文占比为0，这并不意味着真正占用的就是0
             self._last_context_pct = 0.0
+            # 追加提示
             self._append(Static(
                 f"[bold cyan]⚡ Context compacted[/bold cyan]"
                 f"  [dim]original≈{orig} tokens → summary={summary} tokens[/dim]",
