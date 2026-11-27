@@ -78,7 +78,6 @@ class SessionStore:
             )
 
     # 读取完整 thread 并返回可直接传给 Anthropic 的 messages
-    # 最后会截断超过8000字符的tool_result，并压缩为4000字符
     def read_messages(self, sid: str) -> list[dict[str, Any]]:
         path = self.session_dir(sid) / "thread.jsonl"
         if not path.exists():

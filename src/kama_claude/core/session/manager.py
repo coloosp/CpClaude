@@ -139,18 +139,15 @@ class SessionManager:
             raise HandlerError(SESSION_BUSY, "session busy")
         if self._provider is None:
             raise HandlerError(-32020, "provider not available for compaction")
-        # 仍然是在锁内执行的
         async with lock:
             from kama_claude.core.bus.commands import SessionCompactResult
             from kama_claude.core.compact.compactor import Compactor
-            # 待压缩的数据与压缩器
             messages = self._store.read_messages(sid)
             session_dir = self._store.session_dir(sid)
             compactor = Compactor(self._bus, session_dir, sid)
-            result = await compactor.compact_messages(messages, self._provider, focus=focus) # 进入compactor中的对应压缩函数
+            result = await compactor.compact_messages(messages, self._provider, focus=focus)
             if result is None:
                 raise HandlerError(-32021, "compaction failed or not beneficial")
-            # 用压缩后的消息替换当前的thread.jsonl
             self._store.write_compacted(sid, [
                 {"role": "user", "content": result.summary_text},
                 {"role": "assistant", "content": "Understood, I'll continue from this summary."},

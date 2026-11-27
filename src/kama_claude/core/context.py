@@ -29,7 +29,6 @@ class ExecutionContext:
     # 返回当前 run 的 system prompt，依次注入 global / project / session 三层记忆
     def system_prompt(self, base: str) -> str:
         parts = [base]
-        # 注入全局context与项目context
         if self.global_context.strip():
             parts.append("\n\n## Global Context\n" + self.global_context.strip())
         if self.project_context.strip():

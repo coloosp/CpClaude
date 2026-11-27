@@ -5,7 +5,6 @@ from pathlib import Path
 
 # 读取指定路径的 context.md，路径不存在或内容为空时返回空字符串
 def load_context_file(path: Path) -> str:
-    # 将路径中的~展开为当前用户的home目录
     p = path.expanduser()
     if not p.exists():
         return ""
