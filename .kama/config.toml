@@ -1,0 +1,5 @@
+[[mcp.servers]]
+name = "github"
+transport = "stdio"
+command = "/home/coloop/ProjectSpace/Claude/.kama/bin/github-mcp-server/github-mcp-server"
+args = ["stdio"]
