@@ -30,6 +30,7 @@ class ExecutionContext:
 
     # 返回当前 run 的 system prompt；有 override 时跳过 base，直接注入记忆层
     def system_prompt(self, base: str) -> str:
+        # 如果有skill中的系统提示词模板就会替换掉原本的基础系统提示词
         parts = [self.system_prompt_override if self.system_prompt_override else base]
         if self.global_context.strip():
             parts.append("\n\n## Global Context\n" + self.global_context.strip())

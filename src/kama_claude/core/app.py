@@ -235,11 +235,14 @@ class CoreApp:
         assert self._config is not None
         compact_provider = AnthropicProvider(self._config.llm.default_model)
 
+        #MCP 服务器管理器：启动所有配置的 MCP 服务器
         self._mcp_manager = McpServerManager()
         if self._config.mcp.servers:
             logger.info("mcp: starting %d server(s)", len(self._config.mcp.servers))
+            # 启动所有配置的 MCP 服务器
             await self._mcp_manager.start_all(self._config.mcp.servers)
 
+        # 将MCP服务管理器加入到AgentRunner创建的工厂函数中
         self._sessions = SessionManager(
             store,
             runner_factory=lambda: AgentRunner(

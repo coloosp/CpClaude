@@ -20,11 +20,14 @@ class McpServerManager:
     async def start_all(self, servers: list[McpServerConfig]) -> None:
         for cfg in servers:
             try:
+                # 根据配置连接
                 client = await self._connect(cfg)
+                # 获取对方的工具列表
                 tool_defs = await client.list_tools()
+                # 将每个工具封装为 McpTool 并缓存
                 for tool_def in tool_defs:
                     self._tools.append(McpTool(client, cfg.name, tool_def))
-                self._clients[cfg.name] = client
+                self._clients[cfg.name] = client # 保存连接
                 log.info(
                     "mcp: server '%s' connected, %d tool(s) discovered",
                     cfg.name, len(tool_defs),
@@ -39,7 +42,7 @@ class McpServerManager:
 
     # 返回已发现的 MCP 工具列表（用于 runner 每次 run 时注入新 registry）
     def get_tools(self) -> list[McpTool]:
-        return list(self._tools)
+        return list(self._tools) #其中tools是在start_all方法中发现的所有工具列表,list()是为了返回一个新的列表副本，避免外部修改原始工具列表
 
     # 关闭所有 MCP 连接并终止 stdio 子进程
     async def stop_all(self) -> None:
@@ -54,6 +57,7 @@ class McpServerManager:
     # 根据 transport 类型建立连接
     async def _connect(self, cfg: McpServerConfig) -> McpClient:
         client = McpClient()
+        # 根据 transport 类型建立连接，有两种类型
         if cfg.transport == "stdio":
             if not cfg.command:
                 raise ValueError(f"mcp server '{cfg.name}': stdio transport requires 'command'")

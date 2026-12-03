@@ -90,12 +90,14 @@ class AgentRunner:
         session_id: str = "",
         tool_whitelist: list[str] | None = None,
     ) -> ToolRegistry:
+        # 当白名单中有内容则转换成集合，否则如果白名单是None或者空则设置为None
         allowed: set[str] | None = set(tool_whitelist) if tool_whitelist else None
-
+        # 当白名单为None时不设置限制，否则筛选在白名单中的
         def _ok(name: str) -> bool:
             return allowed is None or name in allowed
 
         registry = ToolRegistry()
+        # 将之前的八个工具实例通过筛选后加入到工具列表中
         for t in [ReadFileTool(), BashTool(), WriteFileTool(), ListDirTool()]:
             if _ok(t.name):
                 registry.register(t)
@@ -107,10 +109,12 @@ class AgentRunner:
         ]:
             if _ok(t.name):
                 registry.register(t)
+        # 满足会话条件时加入notes工具
         if session is not None and store is not None and run_id is not None:
             note_tool = NoteSaveTool(store, session.id, run_id)
             if _ok(note_tool.name):
                 registry.register(note_tool)
+        # 创建子agent与查询子agent结果的工具注册
         if provider is not None and bus is not None and run_id is not None:
             runs_dir = child_runs_dir or self._runs_dir
             if _ok("spawn_agent"):
@@ -129,6 +133,7 @@ class AgentRunner:
                 )
             if _ok("agent_result"):
                 registry.register(AgentResultTool(self._task_registry))
+            # 注册MCP外部工具
         if self._mcp_manager is not None:
             for mcp_tool in self._mcp_manager.get_tools():
                 if _ok(mcp_tool.name):
@@ -161,15 +166,19 @@ class AgentRunner:
             notes = ""
         run_path.mkdir(parents=True, exist_ok=True)
 
+        #全局上下文与任务上下文
         global_ctx = load_context_file(Path("~/.kama/context.md").expanduser())
         project_ctx = load_context_file(Path(".kama/context.md"))
 
+        # 任务管理器
         task_manager = TaskManager(run_path / ".tasks")
 
+        # 额外需要eventbus注册的handler
         bus = self._bus if self._bus is not None else EventBus()
         for h in self._extra_handlers:
             bus.subscribe(h)
 
+        # 上下文新增了系统提示词覆盖部分，如果调用了/skill时，会出现系统提示词覆盖与更改后的goal
         context = ExecutionContext(
             run_id=run_id,
             goal=goal,
@@ -203,6 +212,7 @@ class AgentRunner:
                     if session is not None and store is not None
                     else self._runs_dir
                 )
+                # 工具注册表，新增了本次运行需要的工具白名单
                 registry = self._build_registry(
                     task_manager,
                     session=session,

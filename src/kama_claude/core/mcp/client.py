@@ -47,6 +47,7 @@ class McpClient:
     ) -> None:
         import os
         merged_env = {**os.environ, **(env or {})}
+        # 建立通信通道
         self._proc = await asyncio.create_subprocess_exec(
             command, *args,
             stdin=asyncio.subprocess.PIPE,
@@ -55,8 +56,10 @@ class McpClient:
             env=merged_env,
             limit=self._STREAM_LIMIT,
         )
+        # 读端和写端分别对应子进程的 stdout 和 stdin
         self._reader = self._proc.stdout
         self._writer_proc = self._proc.stdin
+        # 标记连接方式
         self._transport = "stdio"
         # 后台持续读取 stderr，防止管道缓冲区满导致子进程阻塞
         self._stderr_task = asyncio.create_task(self._drain_stderr())
@@ -71,17 +74,21 @@ class McpClient:
 
     # 发送 initialize 请求完成 MCP 握手
     async def _initialize(self) -> None:
+        # 发送初始化请求，包括请求方法名，协议版本，支持的功能和客户端信息
         await self._call("initialize", {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
             "clientInfo": {"name": "kama-claude", "version": "0.1"},
         })
+        # 等待通知初始化完成
         await self._notify("notifications/initialized", {})
 
     # 列出 MCP server 提供的工具定义
     async def list_tools(self) -> list[McpToolDef]:
+        # 发出请求类型为 "tools/list" 的 JSON-RPC 请求，参数为空字典
         response = await self._call("tools/list", {})
         tools = []
+        # 将返回的工具列表转换为 McpToolDef 对象，并添加到 tools 列表中
         for t in response.get("tools", []):
             tools.append(McpToolDef(
                 name=t.get("name", ""),
@@ -92,6 +99,7 @@ class McpClient:
 
     # 调用 MCP server 上的工具，返回所有 text 内容拼接；连接异常抛 McpServerUnavailableError，工具错误抛 McpToolError
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> str:
+        # 发出调用工具，name表示具体工具名，arguments表示传入的参数，返回值为工具执行结果的文本内容
         response = await self._call("tools/call", {"name": name, "arguments": arguments})
         parts: list[str] = []
         for item in response.get("content", []):
@@ -146,16 +154,20 @@ class McpClient:
 
     # 发送 JSON-RPC 请求并等待响应；id 比较用字符串兼容服务端返回字符串 id 的情况
     async def _call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        # 为每次请求生成唯一的请求 id，并构造 JSON-RPC 请求对象
         self._id += 1
         req_id = self._id
         req_id_str = str(req_id)
+        # 构造请求消息
         request = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+        # 加入协程锁
         async with self._lock:
+            # 根据 transport 类型发送请求，并持续读取服务器消息
             await self._write_line(json.dumps(request))
             while True:
                 line = await self._read_line()
                 try:
-                    msg = json.loads(line)
+                    msg = json.loads(line) # 解析成 JSON 对象
                 except json.JSONDecodeError:
                     log.debug("mcp: ignoring non-JSON line: %r", line[:200])
                     continue
@@ -164,6 +176,7 @@ class McpClient:
                     # server-initiated notification，忽略
                     log.debug("mcp: received server notification: %s", msg.get("method"))
                     continue
+                # 匹配本次请求，提前其中结果部分
                 if str(msg_id) == req_id_str:
                     if "error" in msg:
                         err = msg["error"]
@@ -180,14 +193,18 @@ class McpClient:
 
     # 向 MCP server 写入一行 JSON
     async def _write_line(self, line: str) -> None:
-        data = (line + "\n").encode()
+        data = (line + "\n").encode() # 加入消息分割符并转换成字节
+
         if self._transport == "stdio":
+            # stdio类型则获取子进程的 stdin 作为写入流
             w = self._proc.stdin if self._proc else None
             if w is None:
                 raise McpServerUnavailableError("stdio writer unavailable")
+            # 写入数据并刷新缓冲区
             w.write(data)
             await w.drain()
         elif self._transport == "tcp":
+            # tcp类型则获取 TCP 连接的 writer 作为写入流
             w = getattr(self, "_tcp_writer", None)
             if w is None:
                 raise McpServerUnavailableError("tcp writer unavailable")
@@ -200,6 +217,7 @@ class McpClient:
             raise McpServerUnavailableError("reader unavailable")
         while True:
             try:
+                # readline()等待并读取到换行符为止，超时30秒抛出异常
                 data = await asyncio.wait_for(self._reader.readline(), timeout=30.0)
             except TimeoutError:
                 raise McpServerUnavailableError("MCP server read timeout")
@@ -207,8 +225,9 @@ class McpClient:
                 raise McpServerUnavailableError(
                     f"MCP response too large (>{self._STREAM_LIMIT // 1024 // 1024}MB): {exc}"
                 ) from exc
+            # EOF（b""）表示连接断开,然而客户端还需要信息所以会抛出异常
             if data == b"":
                 raise McpServerUnavailableError("MCP server closed connection")
-            line = data.decode(errors="replace").strip()
+            line = data.decode(errors="replace").strip() #将字节转换为字符串并去掉首尾空白字符
             if line:
                 return line

@@ -65,11 +65,13 @@ def _parse_skill_file(path: Path) -> Skill:
 
 # 按三级优先级（项目本地 > 用户全局 > 内建）查找并解析 skill
 class SkillLoader:
+    # skills/builtin中的md文档
     _BUILTIN_DIR = Path(__file__).parent / "builtin"
 
     # 按优先级查找 skill 文件；未找到返回 None
     def resolve(self, name: str) -> Skill | None:
         for path in self._search_paths(name):
+            # 如果对应候选有真实文件存在
             if path.exists():
                 try:
                     return _parse_skill_file(path)
@@ -77,12 +79,12 @@ class SkillLoader:
                     return None
         return None
 
-    # 返回候选路径列表，同时支持扁平文件（name.md）和目录式（name/SKILL.md）两种格式
+    # 返回候选路径列表，同时支持扁平文件（name.md）和目录式（name/SKILL.md）两种格式，收集指定skill可能存在的路径
     def _search_paths(self, name: str) -> list[Path]:
         dirs = [
-            Path(".kama/skills"),
-            Path("~/.kama/skills").expanduser(),
-            self._BUILTIN_DIR,
+            Path(".kama/skills"),   #项目本地
+            Path("~/.kama/skills").expanduser(), # 用户全局
+            self._BUILTIN_DIR, # 内建
         ]
         paths: list[Path] = []
         for d in dirs:

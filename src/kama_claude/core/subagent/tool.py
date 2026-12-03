@@ -38,15 +38,16 @@ def _now() -> str:
 
 
 class SpawnAgentParams(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    description: str
-    prompt: str
-    run_in_background: bool = False
-    subagent_type: str = ""
+    model_config = ConfigDict(extra="ignore") #忽略未定义额外字段
+    description: str # 子任务简短描述
+    prompt: str # 子任务完整描述，包含所有上下文信息
+    run_in_background: bool = False # 是否后台运行，True 则立即返回 run_id
+    subagent_type: str = "" # 子智能体角色名称
 
 
 # 在隔离的冷启动上下文中派生子 agent，支持前台阻塞和后台并行两种模式
 class SpawnAgentTool(BaseTool):
+    # 交给LLM的工具名称和描述，TUI据此渲染
     name = "spawn_agent"
     description = (
         "Spawn an isolated sub-agent to handle a self-contained sub-task. "
@@ -79,6 +80,7 @@ class SpawnAgentTool(BaseTool):
         },
         "required": ["description", "prompt"],
     }
+    # 真正的参数模型，用于 pydantic 验证和类型提示
     params_model = SpawnAgentParams
 
     # 构造 SpawnAgentTool；depth=0 表示根 agent，最大允许嵌套深度为 2
@@ -95,19 +97,22 @@ class SpawnAgentTool(BaseTool):
         depth: int = 0,
     ) -> None:
         self._provider = provider
-        self._parent_bus = parent_bus
-        self._parent_run_id = parent_run_id
+        self._parent_bus = parent_bus # 父事件总线
+        self._parent_run_id = parent_run_id #父任务的 run_id
         self._permission_manager = permission_manager
         self._max_steps = max_steps
         self._task_registry = task_registry
         self._runs_dir = runs_dir
         self._session_id = session_id
-        self._depth = depth
+        self._depth = depth #允许嵌套深度
 
     # 派生子 agent，前台时阻塞直到完成并返回结果，后台时立即返回 run_id
+    # 和其他工具一样的invoke接口，参数为字典，返回 ToolResult
     async def invoke(self, params: dict[str, object]) -> ToolResult:
+        # 参数校验
         p = SpawnAgentParams.model_validate(params)
 
+        # 不允许过度嵌套
         if self._depth >= 2:
             return ToolResult(
                 content="Subagent nesting limit (2) reached; cannot spawn further subagents.",
@@ -119,6 +124,7 @@ class SpawnAgentTool(BaseTool):
         if p.subagent_type:
             profile = _profile_loader.load(p.subagent_type)
 
+        # 子智能体的 run_id重新分配，不与父智能体冲突，子智能体的上下文也独立于父智能体
         child_run_id = new_run_id()
         child_context = ExecutionContext(
             run_id=child_run_id,
@@ -127,15 +133,18 @@ class SpawnAgentTool(BaseTool):
             system_prompt_override=profile.system_prompt if profile else None,
         )
 
+        # 事件总线也独立于父智能体，父智能体不会向子智能体转发
         child_bus = EventBus()
 
         # 将子 bus 所有事件桥接到父 bus，TUI 据此渲染嵌套进度
+        #通过桥接，子智能体的事件可以被父智能体监听到
         async def _bridge(event: BaseModel) -> None:
             await self._parent_bus.publish(event)
 
         child_bus.subscribe(_bridge)
-
+        # 配置子智能体工具注册表，需要根据profile.allowed_tools过滤工具，允许嵌套时注册 SpawnAgentTool
         child_registry = self._build_child_registry(child_bus, child_run_id, profile)
+
         child_loop = AgentLoop(
             self._provider,
             child_registry,
@@ -152,10 +161,11 @@ class SpawnAgentTool(BaseTool):
                 ts=_now(),
             )
         )
-
+        # 子智能体的运行目录放在与父智能体相同的 runs_dir 下，便于统一管理和查询
         child_run_path = self._runs_dir / child_run_id
         child_run_path.mkdir(parents=True, exist_ok=True)
 
+        # 后台运行模式：创建任务协程，注册到后台任务注册表，立即返回 run_id
         if p.run_in_background:
             task: asyncio.Task[None] = asyncio.create_task(
                 self._run_background(
@@ -169,6 +179,8 @@ class SpawnAgentTool(BaseTool):
                     f"Use agent_result(run_id='{child_run_id}') to retrieve result."
                 )
             )
+
+        # 否则执行前台阻塞模式：运行子智能体，写事件文件，发布完成事件，返回结果
 
         async with EventWriter(child_run_path / "events.jsonl") as writer:
             writer.subscribe(child_bus)
@@ -304,13 +316,16 @@ class AgentResultTool(BaseTool):
     # 查询指定 run_id 的后台任务状态，返回结果或错误
     async def invoke(self, params: dict[str, object]) -> ToolResult:
         p = AgentResultParams.model_validate(params)
+        # task_registry 维护了 run_id -> (task, context) 的映射，便于查询后台任务状态
         entry = self._task_registry.get(p.run_id)
+        # 没有查询到对应的后台任务，说明 run_id 不存在或不是后台 subagent
         if entry is None:
             return ToolResult(
                 content=f"Unknown run_id: {p.run_id}. Only background subagents can be queried.",
                 is_error=True,
                 error_type="runtime_error",
             )
+        # 获取任务和上下文，判断任务状态并返回结果
         task, context = entry
         if not task.done():
             return ToolResult(content="still running")
@@ -318,6 +333,7 @@ class AgentResultTool(BaseTool):
             return ToolResult(
                 content="Subagent was cancelled.", is_error=True, error_type="runtime_error"
             )
+        # 检查抛出异常
         exc = task.exception()
         if exc is not None:
             return ToolResult(

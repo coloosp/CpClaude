@@ -11,6 +11,7 @@ class McpTool(BaseTool):
     params_model = None  # input_schema 来自 MCP tool_def，不使用 pydantic model
 
     # 初始化 MCP 工具包装器，工具名以 server_name__ 为前缀防止命名冲突
+    # 其结构为 {server_name}__{tool_def.name}
     def __init__(self, client: McpClient, server_name: str, tool_def: McpToolDef) -> None:
         self._client = client
         self._server_name = server_name
